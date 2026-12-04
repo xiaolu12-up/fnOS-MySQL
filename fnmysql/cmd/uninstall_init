@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# 功能：卸载前停止 MySQL，确保数据文件不再被写入。
+# 用法：由飞牛 fnOS 在移除应用文件前调用。
+# 返回：0 成功。
+#
+# 注意：本脚本不 source 公共库——卸载阶段 target 目录可能已不可用，
+#       因此这里只使用 TRIM_* 环境变量并保持完全自包含。
+
+set -euo pipefail
+
+app_name="${TRIM_APPNAME:-asia.xiaoluy.mysql}"
+app_base="/var/apps/${app_name}"
+pkgvar="${TRIM_PKGVAR:-${app_base}/var}"
+pkgetc="${TRIM_PKGETC:-${app_base}/etc}"
+pid_file="${pkgvar}/run/mysqld.pid"
+socket_file="${pkgvar}/run/mysqld.sock"
+log_file="${pkgvar}/log/app.log"
+cnf="${pkgetc}/my.cnf"
+
+log_msg() {
+    printf '%s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$log_file" 2>/dev/null || true
+}
+
+log_msg "uninstall_init: 停止 MySQL"
+
+pid="$(head -n 1 "$pid_file" 2>/dev/null | tr -cd '0-9' || true)"
+
+# 校验进程确实是 mysqld，避免 pid 复用时误杀其他进程
+if [[ -n "$pid" ]] && [[ "$(cat "/proc/${pid}/comm" 2>/dev/null || true)" == "mysqld" ]]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    i=0
+    while (( i < 120 )) && kill -0 "$pid" 2>/dev/null; do
+        sleep 1
+        i=$((i + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        log_msg "uninstall_init: 进程未在 120 秒内退出，发送 SIGKILL"
+        kill -KILL "$pid" 2>/dev/null || true
+    fi
+fi
+
+rm -f "$pid_file" "$socket_file" 2>/dev/null || true
+
+# 保留配置：把 my.cnf 备份到 var，重新安装时 install_callback 会自动恢复。
+# var 目录在卸载时默认保留，因此配置文件不会随应用文件一起消失。
+if [[ -f "$cnf" ]]; then
+    if cp -f "$cnf" "${pkgvar}/my.cnf.preserved" 2>/dev/null; then
+        log_msg "uninstall_init: 已备份配置到 ${pkgvar}/my.cnf.preserved"
+    else
+        log_msg "uninstall_init: 警告，备份配置失败"
+    fi
+fi
+
+log_msg "uninstall_init: 完成"
+exit 0

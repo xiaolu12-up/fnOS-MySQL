@@ -1,0 +1,20 @@
+#!/bin/bash
+# fnmysql：MySQL 客户端入口（安装后通过 usr-local-linker 链接到 /usr/local/bin/fnmysql）
+# 已预置应用生成的 my.cnf，因此无需手工指定 -S / --defaults-file。
+
+APP_BASE="/var/apps/asia.xiaoluy.mysql"
+CNF="${APP_BASE}/etc/my.cnf"
+MYSQL="${APP_BASE}/target/mysql/bin/mysql"
+
+if [ ! -f "$CNF" ]; then
+  echo "未找到 $CNF，应用可能尚未完成安装。" >&2
+  exit 1
+fi
+
+# 包内自带依赖库目录存在时生效
+if [ -d "${APP_BASE}/target/lib" ]; then
+  LD_LIBRARY_PATH="${APP_BASE}/target/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+  export LD_LIBRARY_PATH
+fi
+
+exec "$MYSQL" --defaults-extra-file="$CNF" "$@"

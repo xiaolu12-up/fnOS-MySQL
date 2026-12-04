@@ -1,0 +1,14 @@
+* text=auto eol=lf
+
+# 应用包内脚本必须是 LF，否则 fnOS 上会报 bad interpreter
+fnmysql/cmd/*        text eol=lf
+fnmysql/app/scripts/* text eol=lf
+fnmysql/app/bin/*    text eol=lf
+fnmysql/manifest     text eol=lf
+fnmysql/config/*     text eol=lf
+fnmysql/wizard/*     text eol=lf
+
+*.PNG binary
+*.fpk binary
+fnmysql/app/mysql/** -text -diff
+_vendor/**           -text -diff

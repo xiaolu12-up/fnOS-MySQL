@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# 功能：升级前置处理。停止服务并备份现有 my.cnf。
+# 用法：由飞牛 fnOS 在替换应用文件前调用。
+# 返回：0 成功；1 失败。
+#
+# 说明：与 install_init 一样保持自包含——升级时旧版本文件可能已被清空，
+#       不能依赖 target 下的公共库。
+
+set -euo pipefail
+
+app_name="${TRIM_APPNAME:-asia.xiaoluy.mysql}"
+app_base="/var/apps/${app_name}"
+pkgvar="${TRIM_PKGVAR:-${app_base}/var}"
+pkgetc="${TRIM_PKGETC:-${app_base}/etc}"
+log_file="${pkgvar}/log/app.log"
+pid_file="${pkgvar}/run/mysqld.pid"
+socket_file="${pkgvar}/run/mysqld.sock"
+cnf="${pkgetc}/my.cnf"
+
+log_msg() {
+    mkdir -p "$(dirname "$log_file")" 2>/dev/null || true
+    printf '%s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$log_file" 2>/dev/null || true
+}
+
+log_msg "upgrade_init: ${TRIM_OLD_APPVER:-unknown} -> ${TRIM_APPVER:-unknown}"
+
+# 升级会替换 target 目录，先停服务，避免运行中的二进制被替换
+pid="$(head -n 1 "$pid_file" 2>/dev/null | tr -cd '0-9' || true)"
+if [[ -n "$pid" ]] && [[ "$(cat "/proc/${pid}/comm" 2>/dev/null || true)" == "mysqld" ]]; then
+    log_msg "upgrade_init: 停止 MySQL (pid ${pid})"
+    kill -TERM "$pid" 2>/dev/null || true
+    i=0
+    while (( i < 120 )) && kill -0 "$pid" 2>/dev/null; do
+        sleep 1
+        i=$((i + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        log_msg "upgrade_init: 进程未在 120 秒内退出，发送 SIGKILL"
+        kill -KILL "$pid" 2>/dev/null || true
+    fi
+    rm -f "$pid_file" "$socket_file" 2>/dev/null || true
+fi
+
+if [[ -f "$cnf" ]]; then
+    if cp -f "$cnf" "${cnf}.pre-upgrade" 2>/dev/null; then
+        log_msg "upgrade_init: 已备份配置到 ${cnf}.pre-upgrade"
+    else
+        log_msg "upgrade_init: 警告，备份 ${cnf} 失败"
+    fi
+fi
+
+log_msg "upgrade_init: 完成"
+exit 0

@@ -1,0 +1,18 @@
+#!/bin/bash
+# fnmysqldump：mysqldump 入口，已预置应用 my.cnf 的 socket。
+
+APP_BASE="/var/apps/asia.xiaoluy.mysql"
+CNF="${APP_BASE}/etc/my.cnf"
+BIN="${APP_BASE}/target/mysql/bin/mysqldump"
+
+if [ ! -f "$CNF" ]; then
+  echo "未找到 $CNF，应用可能尚未完成安装。" >&2
+  exit 1
+fi
+
+if [ -d "${APP_BASE}/target/lib" ]; then
+  LD_LIBRARY_PATH="${APP_BASE}/target/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+  export LD_LIBRARY_PATH
+fi
+
+exec "$BIN" --defaults-extra-file="$CNF" "$@"

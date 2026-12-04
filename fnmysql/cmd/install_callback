@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# 功能：安装后初始化。生成 my.cnf、初始化数据目录、设置 root 密码、创建数据库与访问账号，并冒烟启动。
+# 用法：由飞牛 fnOS 在应用文件落盘后调用，无需手工执行。
+# 返回：0 成功；1 失败（错误信息写入 TRIM_TEMP_LOGFILE，同时输出到 stderr）。
+
+set -euo pipefail
+
+# shellcheck source=/dev/null
+source "${TRIM_APPDEST:-/var/apps/asia.xiaoluy.mysql/target}/scripts/common.sh"
+
+root_password="${wizard_root_password:-}"
+db_name="${wizard_db_name:-appdb}"
+db_user="${wizard_db_user:-app}"
+db_password="${wizard_db_password:-}"
+remote_scope="${wizard_remote_scope:-localhost}"
+root_scope="${wizard_root_scope:-localhost}"
+create_db="$(normalize_bool "${wizard_create_db:-true}")"
+
+# 文件已落盘，先确认二进制存在，避免后续报出难以理解的错误
+if [[ ! -x "$MYSQLD" ]]; then
+    fail "应用包内缺少可执行的 mysqld：${MYSQLD}。请确认打包时已包含 MySQL 二进制"
+fi
+
+# 检查 mysqld 的动态库依赖，缺失时给出可执行的修复提示
+check_libraries() {
+    local missing
+    missing="$(
+        ldd "$MYSQLD" 2>/dev/null \
+            | awk '/not found/ {print $1}' \
+            | sort -u \
+            | tr '\n' ' ' \
+            || true
+    )"
+    if [[ -n "$missing" ]]; then
+        fail "mysqld 缺少运行时依赖库：${missing}。请将这些库放入应用包 app/lib 目录后重新打包"
+    fi
+}
+
+# 数据目录是否已完成初始化（存在 mysql 系统库目录）
+datadir_initialized() {
+    [[ -d "${DATA_DIR}/mysql" ]]
+}
+
+# 生成或复用 my.cnf。
+# 重装/升级且数据仍在时，优先沿用已有配置，其次使用卸载时备份到 var 的副本，
+# 只有全新安装才按向导值生成，避免把用户调过的参数重置。
+prepare_config() {
+    if datadir_initialized; then
+        if [[ -f "$CNF" ]]; then
+            log_msg "检测到已有数据与配置，沿用 ${CNF}"
+            chmod 600 "$CNF" 2>/dev/null || true
+            return 0
+        fi
+        if [[ -f "${PKGVAR}/my.cnf.preserved" ]]; then
+            if cp -f "${PKGVAR}/my.cnf.preserved" "$CNF"; then
+                chmod 600 "$CNF" 2>/dev/null || true
+                log_msg "已恢复卸载时保留的配置 ${CNF}"
+                return 0
+            fi
+        fi
+    fi
+
+    write_cnf_from_wizard "$(bind_address_for_scopes "$root_scope" "$remote_scope")"
+    log_msg "已生成配置文件 ${CNF}"
+}
+
+# 初始化数据目录并写入账号
+initialize_datadir() {
+    local password="$1"
+
+    if datadir_initialized; then
+        log_msg "数据目录已初始化，跳过初始化与账号创建（如需改账号请手工执行 SQL）"
+        chmod 700 "$DATA_DIR" 2>/dev/null || true
+        return 0
+    fi
+
+    # 上次初始化中断会留下半成品，移到旁路目录保留现场后重新初始化
+    if [[ -d "$DATA_DIR" ]] && [[ -n "$(ls -A "$DATA_DIR" 2>/dev/null || true)" ]]; then
+        local aside="${DATA_DIR}.failed.$(date '+%Y%m%d%H%M%S')"
+        log_msg "数据目录存在但未初始化，移动到 ${aside}"
+        mv "$DATA_DIR" "$aside" || fail "无法移动未初始化的数据目录 ${DATA_DIR}"
+    fi
+
+    mkdir -p "$DATA_DIR"
+    chmod 700 "$DATA_DIR"
+
+    log_msg "初始化数据目录 ${DATA_DIR}"
+    if ! run_as_app "$MYSQLD" --defaults-file="$CNF" --initialize-insecure \
+            --log-error="$ERR_LOG"; then
+        fail "数据目录初始化失败，请查看 ${ERR_LOG}"
+    fi
+
+    bootstrap_accounts "$password"
+}
+
+# 用 --initialize-insecure 建库后，通过临时实例（仅 socket，不监听 TCP）完成：
+#   root 密码设置、业务库创建、访问账号创建与授权。
+# SQL 经 stdin 传入，密码不出现在进程参数中。
+bootstrap_accounts() {
+    local password="$1"
+    local init_sock="${RUN_DIR}/init.sock"
+    local init_pid="${RUN_DIR}/init.pid"
+    local sql_file="${RUN_DIR}/bootstrap.sql"
+    local host root_host root_sql="" db_sql="" escaped_root escaped_app pid sql_ok="true"
+
+    host="$(account_host "$remote_scope")"
+    root_host="$(account_host "$root_scope")"
+    escaped_root="$(sql_escape "$password")"
+    escaped_app="$(sql_escape "$db_password")"
+
+    # root 选择非 localhost 来源时，额外创建一个拥有全局权限的 root@<来源>
+    if [[ "$root_host" != "localhost" ]]; then
+        root_sql="CREATE USER IF NOT EXISTS 'root'@'${root_host}' IDENTIFIED BY '${escaped_root}';
+ALTER USER 'root'@'${root_host}' IDENTIFIED BY '${escaped_root}';
+GRANT ALL PRIVILEGES ON *.* TO 'root'@'${root_host}' WITH GRANT OPTION;"
+    fi
+
+    # 用户可以在向导里选择"暂不创建"，此时只初始化 root
+    if [[ "$create_db" == "true" ]]; then
+        db_sql="CREATE DATABASE IF NOT EXISTS \`${db_name}\` CHARACTER SET utf8mb4;
+CREATE USER IF NOT EXISTS '${db_user}'@'${host}' IDENTIFIED BY '${escaped_app}';
+ALTER USER '${db_user}'@'${host}' IDENTIFIED BY '${escaped_app}';
+GRANT ALL PRIVILEGES ON \`${db_name}\`.* TO '${db_user}'@'${host}';"
+    fi
+
+    rm -f "$init_sock" "$init_pid"
+
+    log_msg "启动临时实例以初始化账号"
+    run_as_app "$MYSQLD" --defaults-file="$CNF" --skip-networking \
+        --socket="$init_sock" --pid-file="$init_pid" --log-error="$ERR_LOG" \
+        >/dev/null 2>&1 &
+
+    if ! wait_for_socket "$init_sock" 90; then
+        fail "临时实例启动超时，无法初始化账号，请查看 ${ERR_LOG}"
+    fi
+
+    # 向导字段已由 install_init 校验过格式，这里仍按最小面使用：
+    # 库名/账号只拼进反引号/单引号包围的位置，host 只来自固定映射
+    (
+        umask 077
+        cat > "$sql_file" <<SQL
+SET SESSION sql_mode = CONCAT(@@sql_mode, ',NO_BACKSLASH_ESCAPES');
+ALTER USER 'root'@'localhost' IDENTIFIED BY '${escaped_root}';
+${root_sql}
+${db_sql}
+SQL
+    )
+
+    if ! run_as_app "$MYSQL_BIN" --no-defaults --socket="$init_sock" -u root < "$sql_file"; then
+        sql_ok="false"
+    fi
+    rm -f "$sql_file"
+
+    pid="$(head -n 1 "$init_pid" 2>/dev/null | tr -cd '0-9' || true)"
+    if [[ -n "$pid" ]]; then
+        kill -TERM "$pid" 2>/dev/null || true
+        if ! wait_pid_exit "$pid" 60; then
+            kill -KILL "$pid" 2>/dev/null || true
+        fi
+    fi
+    rm -f "$init_sock" "$init_pid"
+
+    # 失败必须中止安装：否则会留下空密码 root 或不可用的账号
+    if [[ "$sql_ok" != "true" ]]; then
+        fail "初始化数据库账号失败，已中止安装，请查看 ${ERR_LOG}"
+    fi
+
+    if [[ "$create_db" == "true" ]]; then
+        log_msg "已创建数据库 ${db_name}，账号 ${db_user}@${host}，root 来源 ${root_host}"
+    else
+        log_msg "已初始化 root 账号（来源 ${root_host}），按向导要求未创建业务库与账号"
+    fi
+    return 0
+}
+
+log_msg "install_callback: 开始安装初始化"
+ensure_dirs
+
+# 打包或传输过程中可能丢失可执行权限，这里统一补齐
+chmod +x "${MYSQL_HOME}"/bin/* 2>/dev/null || true
+chmod +x "${APPDEST}"/bin/* 2>/dev/null || true
+
+check_libraries
+
+prepare_config
+
+if datadir_initialized; then
+    chmod 700 "$DATA_DIR" 2>/dev/null || true
+    log_msg "检测到已有数据目录，跳过初始化，按本次向导同步账号"
+    if ! sync_accounts "$root_password" "$db_name" "$db_user" "$db_password" \
+            "$root_scope" "$remote_scope" "$create_db"; then
+        log_msg "账号同步未完成。可登录后手工执行 CREATE USER / GRANT，或查看 ${ERR_LOG}"
+    fi
+else
+    initialize_datadir "$root_password"
+fi
+
+# 冒烟启动：失败则让安装失败，避免留下无法使用的应用
+if ! bash "${APP_BASE}/cmd/main" start; then
+    fail "MySQL 启动失败，请查看 ${ERR_LOG}"
+fi
+
+record_mysql_version
+log_msg "install_callback: 安装完成"
+exit 0

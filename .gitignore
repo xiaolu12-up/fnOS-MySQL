@@ -1,0 +1,24 @@
+# 构建中间产物
+_vendor/
+*.fpk
+*.tar.xz
+
+# 下载的 MySQL 二进制（体积大，用 scripts/fetch-mysql.ps1 生成）
+fnmysql/app/mysql/
+
+# 系统文件
+Thumbs.db
+.DS_Store
+
+# 签名私钥与证书：只在本地保留，不入库
+developer.key
+*.key
+developer.crt
+developer.csr
+
+# 官方文档快照（第三方内容，体积大）
+_docs/
+_llms.txt
+
+# GitHub 镜像仓库（SHA-256 对象格式，本地辅助目录）
+_gh/

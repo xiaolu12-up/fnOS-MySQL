@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# 功能：升级后处理。补齐可执行权限、确保配置存在，并按需重启服务。
+# 用法：由飞牛 fnOS 在替换应用文件后调用。
+# 返回：0 成功；1 失败（错误信息写入 TRIM_TEMP_LOGFILE）。
+
+set -euo pipefail
+
+# shellcheck source=/dev/null
+source "${TRIM_APPDEST:-/var/apps/asia.xiaoluy.mysql/target}/scripts/common.sh"
+
+log_msg "upgrade_callback: ${TRIM_OLD_APPVER:-unknown} -> ${TRIM_APPVER:-unknown}"
+
+ensure_dirs
+chmod +x "${MYSQL_HOME}"/bin/* 2>/dev/null || true
+chmod +x "${APPDEST}"/bin/* 2>/dev/null || true
+
+# 正常情况下沿用升级前的 my.cnf；缺失时按向导值或默认值重建
+if [[ ! -f "$CNF" ]]; then
+    log_msg "upgrade_callback: 配置文件缺失，重新生成"
+    write_cnf_from_wizard
+fi
+
+# 同一大版本内的小版本升级由 mysqld 启动时自动完成数据字典升级。
+# 跨大版本升级建议先备份 var/data；降级不受支持（见下方版本方向检查）。
+
+# 版本方向检查：MySQL 数据目录被新版本升级后，无法再用旧版本启动
+old_db_version=""
+if [[ -f "${PKGVAR}/.mysql-version" ]]; then
+    old_db_version="$(head -n 1 "${PKGVAR}/.mysql-version" 2>/dev/null | tr -d '[:space:]' || true)"
+fi
+new_db_version="$(mysql_version || true)"
+if [[ -n "$old_db_version" ]] && [[ -n "$new_db_version" ]] && [[ "$old_db_version" != "$new_db_version" ]]; then
+    lowest="$(printf '%s\n%s\n' "$old_db_version" "$new_db_version" | sort -V | head -n 1)"
+    if [[ "$lowest" == "$new_db_version" ]]; then
+        log_msg "upgrade_callback: 警告，MySQL 由 ${old_db_version} 降级为 ${new_db_version}；数据目录已被新版本升级，旧版本可能无法启动"
+    else
+        log_msg "upgrade_callback: MySQL ${old_db_version} -> ${new_db_version}，启动时自动完成数据字典升级"
+    fi
+fi
+
+if ! bash "${APP_BASE}/cmd/main" start; then
+    fail "升级完成但 MySQL 启动失败，请查看 ${ERR_LOG}。若是降级安装，MySQL 不允许用新版本初始化的数据目录启动旧版本"
+fi
+
+record_mysql_version
+log_msg "upgrade_callback: 升级完成"
+exit 0
