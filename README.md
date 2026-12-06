@@ -1,10 +1,10 @@
-# fnmysql — 飞牛 fnOS 原生 MySQL 应用
+# fnmysql — 飞牛 fnOS 原生 MySQL 9 LTS 应用
 
-在飞牛 fnOS 上以**原生进程**（非 Docker）方式运行 MySQL 26.10.0.1 的完整应用包工程。
+在飞牛 fnOS 上以**原生进程**（非 Docker）方式运行 MySQL 9.7 LTS 的完整应用包工程。
 
-- 应用包名：`asia.xiaoluy.mysql`
-- 应用版本：`26.10.0-1`（fnOS 要求 `x.y.z[-r]` 格式，对应 MySQL 的 `26.10.0.1`）
-- 数据库引擎：MySQL `26.10.0.1`（Oracle 已改用日历版本号，由 `scripts/fetch-mysql.ps1 -Version` 决定）
+- 应用包名：`asia.xiaoxaio.mysql9`
+- 应用版本：`9.7.4-1`（fnOS 要求 `x.y.z[-r]` 格式，对应 MySQL 的 `9.7.4`）
+- 数据库引擎：MySQL `9.7.4`（9.x LTS 系列；Oracle 新版本已改用日历版本号，由 `scripts/fetch-mysql.ps1 -Version` 决定）
 - 目标系统：fnOS `1.2.1200` 及以上（本工程按 `1.2.1202` 验证口径编写）
 - 运行方式：Native（`cmd/` 生命周期脚本 + `target/` 内二进制）
 
@@ -45,13 +45,14 @@
 安装后由 fnOS 生成的标准目录（见「应用框架」）：
 
 ```
-/var/apps/asia.xiaoluy.mysql
+/var/apps/asia.xiaoxaio.mysql9
 ├── cmd/                     # 生命周期脚本（本工程 fnmysql/cmd）
 ├── config/privilege         # run-as=package
 ├── config/resource          # data-share + usr-local-linker
 ├── manifest
 ├── target -> /vol{n}/@appcenter/fnmysql     # 本工程 app/ 的内容
-│   ├── mysql/               # MySQL 26.10.0.1 官方二进制（bin/lib/share/LICENSE）
+│   ├── mysql/               # 安装时从 mysql.tar.xz 解压的官方二进制（bin/lib/share/LICENSE）
+│   ├── mysql.tar.xz         # 官方 minimal 包（约 79MB），安装/升级时解压
 │   ├── bin/                 # fnmysql / fnmysqldump / fnmysqladmin 包装脚本
 │   └── scripts/common.sh    # 脚本公共库
 ├── etc   -> /vol{n}/@appconf/fnmysql        # my.cnf（600，整份由应用生成）
@@ -124,15 +125,15 @@ root 的来源由独立选项「root 允许连接的来源」控制，默认 `lo
 
 | 脚本 | 本工程做的事 |
 | --- | --- |
-| `install_init` | 校验端口范围（1024–65535）、root 密码长度与两次一致、`mysqld` 可执行、端口未被其他程序占用 |
-| `install_callback` | 生成 `my.cnf` → `ldd` 检查动态库 → `--initialize-insecure` 初始化 → 临时实例（仅 socket）设置 root 密码、建库、建访问账号并授权 → 冒烟启动 |
-| `main start` | 校验 `my.cnf`，以包用户后台启动 `mysqld`，等待 socket 出现（最多 120s） |
+| `install_init` | 校验端口范围（1024–65535）、root 密码长度与两次一致、端口未被其他程序占用 |
+| `install_callback` | 解压 `mysql.tar.xz` → 生成 `my.cnf` → `ldd` 检查动态库 → `--initialize-insecure` 初始化 → 临时实例（仅 socket）设置 root 密码、建库、建访问账号并授权 → 冒烟启动 |
+| `main start` | 确保二进制已解压、校验 `my.cnf`，以包用户后台启动 `mysqld`，等待 socket 出现（最多 120s） |
 | `main stop` | 读 pid 文件，SIGTERM 优雅关库，120s 未退出再 SIGKILL |
 | `main status` | pid 存活且 `/proc/<pid>/comm == mysqld` 才返回 0，否则 3 |
 | `config_init` | 校验端口、缓冲池、最大连接数 |
 | `config_callback` | 重写 `my.cnf`；若正在运行则重启生效 |
 | `upgrade_init` | 停止服务，备份 `my.cnf` 到 `my.cnf.pre-upgrade` |
-| `upgrade_callback` | 补齐可执行权限、确保配置存在、重启服务 |
+| `upgrade_callback` | 强制重新解压 `mysql.tar.xz`、确保配置存在、重启服务 |
 | `uninstall_init` | 停止 `mysqld`（校验 comm，避免 pid 复用误杀） |
 | `uninstall_callback` | 仅当用户在卸载向导勾选「同时删除数据库数据」时删除 `var/data`，且做路径边界校验 |
 
@@ -150,8 +151,8 @@ root 的来源由独立选项「root 允许连接的来源」控制，默认 `lo
 ### 6.2 三步构建
 
 ```powershell
-# 1) 下载并解包 MySQL 26.10.0.1 官方 minimal tarball（约 84MB，解包约 477MB）
-powershell -ExecutionPolicy Bypass -File scripts/fetch-mysql.ps1 -Version 26.10.0.1 -Arch x86
+# 1) 下载 MySQL 9.7.4 官方 minimal tarball，放入 app/mysql.tar.xz（约 79MB，安装时解压）
+powershell -ExecutionPolicy Bypass -File scripts/fetch-mysql.ps1 -Version 9.7.4 -Arch x86
 
 # 2) 生成 64/256 包图标（首次或改图标时）
 powershell -ExecutionPolicy Bypass -File scripts/make-icons.ps1
@@ -160,18 +161,23 @@ powershell -ExecutionPolicy Bypass -File scripts/make-icons.ps1
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 ```
 
-产物：`fnmysql/fnmysql.fpk`（约 170MB）。
+产物：`fnmysql/asia.xiaoxaio.mysql9.fpk`（约 79MB）。
+
+> **安装时解包**：`app/mysql.tar.xz` 就是 MySQL 官方 minimal 包的原始 tar.xz，完整保留
+> 官方二进制、插件、词典与符号链接。安装或升级时由 `install_callback` / `upgrade_callback`
+> 解压到 `target/mysql`（解压后约 417MB，首次安装会多花数十秒）。这样不必在 Windows 上
+> 解包和重新压缩，包内文件与官方发行包完全一致，体积也最小（xz 比 gzip 小约 40%）。
 
 > **权限位说明**：Windows 不保存 Unix 权限位，`fnpack` 在 Windows 上打出的包里 `cmd/*` 全是 0666，
 > 装到 fnOS 后脚本无法执行。`scripts/build.ps1` 会在打包后调用 `scripts/fix-fpk-modes.py`
-> 把 `cmd/*`、`app/bin/*`、`app/mysql/bin/*` 改成 0755，并重算 manifest 的 `checksum`
+> 把 `cmd/*`、`app/bin/*` 改成 0755，并重算 manifest 的 `checksum`
 > （该字段是 `app.tgz` 的 MD5，重写压缩包后必须同步，否则安装校验会失败）。
 > 另一个必须保持的约束：**`.fpk` 本身是 gzip 压缩的 tar**，重写后仍要按 gzip 输出，
 > 否则 fnOS 会提示「不是有效的 fpk 文件」。
 > **签名包不能重新打包**（会破坏签名）。签名包改用 `scripts/patch-signed-modes.py`：
 > 它只改 tar 头部的 mode 字段并重算头部校验和，文件内容一个字节不动，
 > 因此 `META-INF/checksums.json` 里的 SHA256 全部成立、`signature.json` 依旧有效。
-> `app.tgz` 内的二进制仍保持原样，由 `install_callback` 在安装时 `chmod`。
+> `app.tgz` 内的 `mysql.tar.xz` 保持官方原始压缩包，安装时由 `install_callback` 解压并保留其中的权限位。
 
 > `fetch-mysql.ps1 -Arch arm` 会同步把 `manifest.platform` 改为 `arm`。**一个应用包只能包含一种架构**——官方 FAQ 明确：填 `all` 不会让原生应用自动兼容两种架构，应分别打包。
 
@@ -208,11 +214,11 @@ wizard_create_db=true
 
 - [ ] 应用中心能安装、显示「运行中」，`main status` 返回 0
 - [ ] `ss -ltnp | grep 3306` 看到 `mysqld` 且属主是 `fnmysql`
-- [ ] `ps -o user,comm -p $(cat /var/apps/asia.xiaoluy.mysql/var/run/mysqld.pid)` 显示 `fnmysql mysqld`
-- [ ] `fnmysql -u root -p` 能登录，`SELECT VERSION();` 返回 26.10.0.1
+- [ ] `ps -o user,comm -p $(cat /var/apps/asia.xiaoxaio.mysql9/var/run/mysqld.pid)` 显示 `fnmysql mysqld`
+- [ ] `fnmysql -u root -p` 能登录，`SELECT VERSION();` 返回 9.7.4
 - [ ] 建库建表后重启应用，数据仍在
 - [ ] 在应用设置里改端口并保存，服务自动重启并监听新端口
-- [ ] `fnmysqldump -u root -p --all-databases > /var/apps/asia.xiaoluy.mysql/share/backup/all.sql` 成功
+- [ ] `fnmysqldump -u root -p --all-databases > /var/apps/asia.xiaoxaio.mysql9/share/backup/all.sql` 成功
 - [ ] 卸载时不勾选删除数据 → 数据目录仍在；勾选 → 数据目录被删除
 
 ---
@@ -227,7 +233,7 @@ fnmysql -u root -p
 fnmysql -u root -p -e "CREATE USER 'app'@'192.168.%' IDENTIFIED BY '强密码'; GRANT ALL ON appdb.* TO 'app'@'192.168.%';"
 
 # 全量备份（写入共享目录，文件管理器里可见）
-fnmysqldump -u root -p --single-transaction --all-databases > /var/apps/asia.xiaoluy.mysql/share/backup/full-$(date +%F).sql
+fnmysqldump -u root -p --single-transaction --all-databases > /var/apps/asia.xiaoxaio.mysql9/share/backup/full-$(date +%F).sql
 
 # 查看状态
 fnmysqladmin -u root -p status
@@ -254,7 +260,7 @@ fnmysqladmin -u root -p status
    本工程两种都兼容（`is_root` 分支 + `runuser` + 条件 `chown`），但请在真机上用 `id -u` 打印确认。
 
 2. **fnOS 1.2.1202 的基础发行版与 glibc 版本**
-   MySQL 26.10 通用包要求 `glibc ≥ 2.28`。若设备为较老的 Debian 基座，需要改用更低 glibc 的构建。`install_callback` 会 `ldd` 自检，但**上架前请在目标设备实际跑一次**。
+   MySQL 9.7 通用包要求 `glibc ≥ 2.28`。若设备为较老的 Debian 基座，需要改用更低 glibc 的构建。`install_callback` 会 `ldd` 自检，但**上架前请在目标设备实际跑一次**。
 
 3. **动态库依赖（libaio 等）**
    官方 tarball 在部分发行版上需要 `libaio`。若 `ldd` 报 `not found`，把这些 `.so` 放进 `fnmysql/app/lib/`（`common.sh` 与 `bin/` 包装脚本会自动加入 `LD_LIBRARY_PATH`）后重新打包。
@@ -264,7 +270,7 @@ fnmysqladmin -u root -p status
    但**签名包无法后处理**，正式发布必须在 Linux 上打包。请在真机确认 `cmd/main` 能被执行。
 
 5. **FPK 体积限制**
-   MySQL 26.10.0.1 minimal 包解压后约 477MB，打出的 `.fpk` 约 170MB。开发者中心对上传包大小是否有限制，文档未说明，需在开发者中心确认。
+   MySQL 9.7.4 minimal 包约 79MB，打出的 `.fpk` 也约 79MB（安装时解压为约 417MB）。开发者中心对上传包大小是否有限制，文档未说明，需在开发者中心确认。
 
 6. **`service_port` 与配置向导的联动**
    `service_port=${wizard_port}` 依赖 fnOS ≥ 1.2.1200（本机 1.2.1202 满足）。但**在应用设置里改了端口后，manifest 的 `service_port` 是否会按新值重新解析**，文档未说明——若不会，端口占用检查会滞后一次配置。
@@ -284,7 +290,7 @@ fnmysqladmin -u root -p status
 - **root 密码不在应用设置中修改**：避免把密码明文落盘。修改方式：`fnmysql -u root -p` 后执行 `ALTER USER 'root'@'localhost' IDENTIFIED BY '新密码';`。
 - **单实例、单数据目录**：不支持多实例或把数据目录指向其他存储卷。
 - **升级可保数据、降级不可行**：同系列小版本自动升级；跨系列升级建议先物理备份 `var/data`；降级受 MySQL 数据字典限制，只能靠升级前的备份恢复。
-- **许可证**：MySQL 社区版为 GPLv2。分发本应用包时必须随包提供许可证文本（`fetch-mysql.ps1` 会把 tarball 内的 `LICENSE` 带入 `app/mysql/`），并在应用描述中说明内置的是 MySQL 社区版。
+- **许可证**：MySQL 社区版为 GPLv2。分发本应用包时必须随包提供许可证文本（`fetch-mysql.ps1` 把官方 tarball 原样放入 `app/mysql.tar.xz`，其中包含 `LICENSE`），并在应用描述中说明内置的是 MySQL 社区版。
 
 ---
 
@@ -301,13 +307,12 @@ fnmysqladmin -u root -p status
 │   ├── cmd/{install_init,install_callback,main,config_init,config_callback,
 │   │        upgrade_init,upgrade_callback,uninstall_init,uninstall_callback}
 │   └── app/
-│       ├── mysql/               # fetch-mysql.ps1 生成（官方二进制）
+│       ├── mysql.tar.xz         # fetch-mysql.ps1 放入的官方包，安装时解压为 mysql/
 │       ├── scripts/common.sh
 │       └── bin/{fnmysql,fnmysqldump,fnmysqladmin}
 ├── assets/mysql-logo.png    # 图标源图（MySQL 标识，商标归 Oracle 所有）
 ├── scripts/
-│   ├── fetch-mysql.ps1      # 下载 MySQL 官方 tarball
-│   ├── extract-mysql.py     # 解包并把符号链接实体化（Windows 无符号链接权限）
+│   ├── fetch-mysql.ps1      # 下载 MySQL 官方 tarball 并放入 app/mysql.tar.xz
 │   ├── make-icons.ps1       # 从 assets 源图生成 64/256 图标
 │   ├── build.ps1            # 规范化行尾 + fnpack 打包 + 修正权限位
 │   └── fix-fpk-modes.py     # 修正 fpk 内文件权限位

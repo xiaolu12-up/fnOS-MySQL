@@ -21,7 +21,7 @@
 本脚本只用于 Windows 本地调试包（fnpack build --nosign）。
 
 用法：
-    python -I scripts/fix-fpk-modes.py fnmysql/asia.xiaoluy.mysql.fpk
+    python -I scripts/fix-fpk-modes.py fnmysql/asia.xiaoxaio.mysql9.fpk
 """
 
 import gzip
@@ -85,7 +85,17 @@ def _write_tar_gz(path: str, entries, exec_prefixes) -> None:
                         new_info.size = len(data_bytes)
                         new_info.mode = _mode_for(member.name, exec_prefixes)
                         tf_out.addfile(new_info, io.BytesIO(data_bytes))
-                    # 其余类型（链接等）已在上游实体化，跳过
+                    elif member.issym():
+                        new_info.type = tarfile.SYMTYPE
+                        new_info.linkname = member.linkname
+                        new_info.mode = MODE_FILE
+                        tf_out.addfile(new_info)
+                    elif member.islnk():
+                        new_info.type = tarfile.LNKTYPE
+                        new_info.linkname = member.linkname
+                        new_info.mode = MODE_FILE
+                        tf_out.addfile(new_info)
+                    # 其余类型（设备文件等）忽略
 
 
 def _read_entries(path: str):

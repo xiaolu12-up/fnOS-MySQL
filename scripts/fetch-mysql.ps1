@@ -1,15 +1,17 @@
 ﻿<#
 .SYNOPSIS
-    下载并解包 MySQL 社区版 Linux 通用二进制到应用包目录 fnmysql/app/mysql。
+    下载 MySQL 社区版 Linux 通用二进制，并以 mysql.tar.xz 放入应用包目录 fnmysql/app。
 
 .DESCRIPTION
     飞牛 fnOS 官方没有提供 MySQL 运行时（文档中的运行时环境仅有 Python / Node.js / Java，
     中间件服务仅有 Redis / MinIO / RabbitMQ），因此本应用把 MySQL 官方 tarball 一并打包。
-    本脚本只负责下载与解包，不执行包内任何程序。
+    本脚本只负责下载与校验，不执行包内任何程序；官方 tar.xz 完整保留，安装时由
+    cmd/install_callback 解压到应用目录的 mysql/ 下。
 
 .PARAMETER Version
-    MySQL 版本号（当前可用：26.10.0.1）。Oracle 已改用日历版本号，CDN 目录按
-    主次版本划分（26.10.0.1 -> MySQL-26.10）。请在发布前核对安全公告。
+    MySQL 版本号（当前可用：9.7.4，属于 9.x LTS 系列）。Oracle 已改用日历版本号，
+    新版本见 MySQL 26.x；本工程固定使用 9.7 LTS。CDN 目录按主次版本划分
+    （9.7.4 -> MySQL-9.7）。请在发布前核对安全公告。
 
 .PARAMETER Arch
     x86 对应 x86_64，arm 对应 aarch64。一个应用包只能包含一种架构，
@@ -19,11 +21,11 @@
     可选。指定本地已下载的 .tar.xz，跳过下载（适用于内网构建）。
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File scripts/fetch-mysql.ps1 -Version 26.10.0.1 -Arch x86
+    powershell -ExecutionPolicy Bypass -File scripts/fetch-mysql.ps1 -Version 9.7.4 -Arch x86
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "26.10.0.1",
+    [string]$Version = "9.7.4",
     [ValidateSet("x86", "arm")]
     [string]$Arch = "x86",
     [string]$Tarball = ""
@@ -39,9 +41,9 @@ $targetDir = Join-Path $packApp "mysql"
 
 $platform = if ($Arch -eq "arm") { "aarch64" } else { "x86_64" }
 $baseName = "mysql-$Version-linux-glibc2.28-$platform"
-# CDN 目录按主次版本划分，例如 26.10.0.1 -> MySQL-26.10
+# CDN 目录按主次版本划分，例如 9.7.4 -> MySQL-9.7
 $versionParts = @($Version -split '\.')
-if ($versionParts.Count -lt 2) { throw "版本号需要形如 26.10.0.1，当前值：$Version" }
+if ($versionParts.Count -lt 2) { throw "版本号需要形如 9.7.4，当前值：$Version" }
 $cdnFolder = "MySQL-$($versionParts[0]).$($versionParts[1])"
 
 New-Item -ItemType Directory -Force -Path $vendorDir | Out-Null
@@ -80,40 +82,24 @@ else {
     $archive = Get-MySqlArchive -Urls $urls -FileName "$baseName.tar.xz"
 }
 
-Write-Host "解包 $(Split-Path -Leaf $archive)"
-$extractRoot = Join-Path $vendorDir "extract-$Arch"
-if (Test-Path $extractRoot) { Remove-Item -Recurse -Force $extractRoot }
-New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
-
-& tar.exe -xf $archive -C $extractRoot 2>$null
-if ($LASTEXITCODE -ne 0) {
-    Write-Warning "tar.exe 解包未完全成功（通常是符号链接权限问题），改用 Python 解包器重试"
-    Remove-Item -Recurse -Force $extractRoot -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
-    $python = Get-Command python -ErrorAction SilentlyContinue
-    if ($null -eq $python) {
-        throw "解包失败：Windows 需要 Python 3 才能把 MySQL 包内的符号链接实体化。请安装 Python 后重试。"
-    }
-    & $python.Source -I (Join-Path $root "scripts\extract-mysql.py") $archive $extractRoot
-    if ($LASTEXITCODE -ne 0) { throw "解包失败：$archive" }
-}
-
-$entries = @(Get-ChildItem -Path $extractRoot -Directory)
-if ($entries.Count -eq 0) { throw "解包结果为空，压缩包可能不完整" }
-
+# 完整保留官方二进制：直接把官方 tar.xz 随包分发，安装时由 install_callback
+# 解压到 ${APPDEST}/mysql。不经过 Windows 解包与重压，文件内容、权限位和
+# 符号链接与官方包完全一致，安装包体积也最小（xz 已是最优压缩）。
+$archiveOut = Join-Path $packApp "mysql.tar.xz"
 if (Test-Path $targetDir) { Remove-Item -Recurse -Force $targetDir }
 New-Item -ItemType Directory -Force -Path $packApp | Out-Null
-Move-Item -Path $entries[0].FullName -Destination $targetDir
+Copy-Item -Path $archive -Destination $archiveOut -Force
 
-# 精简体积：运行期不需要的目录
-foreach ($trim in @("include", "man", "docs", "support-files", "lib\pkgconfig")) {
-    $p = Join-Path $targetDir $trim
-    if (Test-Path $p) { Remove-Item -Recurse -Force $p }
+# 校验归档可读且确实包含 mysqld 与许可证
+# 用 Windows 自带的 bsdtar（System32），避免 PATH 里的 GNU tar 把 "C:\..." 当远程主机
+$tarExe = Join-Path $env:SystemRoot "System32\tar.exe"
+if (-not (Test-Path $tarExe)) { $tarExe = "tar.exe" }
+$listing = & $tarExe -tJf $archiveOut 2>&1
+if ($LASTEXITCODE -ne 0) { throw "MySQL 归档无法读取：$archiveOut" }
+if (-not ($listing -match '/bin/mysqld$')) {
+    throw "MySQL 归档中未找到 bin/mysqld：$archiveOut"
 }
-
-# 分发 GPL 二进制需随包提供许可证文本
-$licenses = @(Get-ChildItem -Path $targetDir -Filter "LICENSE*" -File)
-if ($licenses.Count -eq 0) {
+if (-not ($listing -match '/LICENSE$')) {
     Write-Warning "未在压缩包中找到 LICENSE 文件，发布前请手动补充 MySQL 的 GPLv2 许可证文本"
 }
 
@@ -123,9 +109,9 @@ $manifest = [System.IO.File]::ReadAllText($manifestPath)
 $manifest = [regex]::Replace($manifest, "(?m)^platform=.*$", "platform=$Arch")
 [System.IO.File]::WriteAllText($manifestPath, $manifest, (New-Object System.Text.UTF8Encoding($false)))
 
-$totalBytes = (Get-ChildItem -Recurse -File $targetDir | Measure-Object -Property Length -Sum).Sum
-$sizeMb = [math]::Round($totalBytes / 1MB, 1)
+$archiveMb = [math]::Round((Get-Item $archiveOut).Length / 1MB, 1)
 Write-Host ""
-Write-Host "完成：$targetDir"
-Write-Host "解包后体积约 $sizeMb MB，manifest.platform 已设为 $Arch"
+Write-Host "完成：$archiveOut"
+Write-Host "归档体积约 $archiveMb MB，manifest.platform 已设为 $Arch"
+Write-Host "安装时由 cmd/install_callback 解压到 APPDEST/mysql"
 Write-Host "下一步：powershell -ExecutionPolicy Bypass -File scripts/build.ps1"

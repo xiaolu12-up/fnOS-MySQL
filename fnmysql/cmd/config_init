@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # shellcheck source=/dev/null
-source "${TRIM_APPDEST:-/var/apps/asia.xiaoluy.mysql/target}/scripts/common.sh"
+source "${TRIM_APPDEST:-/var/apps/asia.xiaoxaio.mysql9/target}/scripts/common.sh"
 
 port="${wizard_port:-}"
 pool="${wizard_buffer_pool_mb:-}"

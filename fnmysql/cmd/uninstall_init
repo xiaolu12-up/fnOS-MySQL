@@ -8,7 +8,7 @@
 
 set -euo pipefail
 
-app_name="${TRIM_APPNAME:-asia.xiaoluy.mysql}"
+app_name="${TRIM_APPNAME:-asia.xiaoxaio.mysql9}"
 app_base="/var/apps/${app_name}"
 pkgvar="${TRIM_PKGVAR:-${app_base}/var}"
 pkgetc="${TRIM_PKGETC:-${app_base}/etc}"

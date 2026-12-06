@@ -6,12 +6,13 @@
 set -euo pipefail
 
 # shellcheck source=/dev/null
-source "${TRIM_APPDEST:-/var/apps/asia.xiaoluy.mysql/target}/scripts/common.sh"
+source "${TRIM_APPDEST:-/var/apps/asia.xiaoxaio.mysql9/target}/scripts/common.sh"
 
 log_msg "upgrade_callback: ${TRIM_OLD_APPVER:-unknown} -> ${TRIM_APPVER:-unknown}"
 
 ensure_dirs
-chmod +x "${MYSQL_HOME}"/bin/* 2>/dev/null || true
+# 升级包内是新的 mysql.tar.xz，强制重新解压，避免沿用旧版本二进制
+ensure_mysql_tree force
 chmod +x "${APPDEST}"/bin/* 2>/dev/null || true
 
 # 正常情况下沿用升级前的 my.cnf；缺失时按向导值或默认值重建

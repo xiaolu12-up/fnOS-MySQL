@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # shellcheck source=/dev/null
-source "${TRIM_APPDEST:-/var/apps/asia.xiaoluy.mysql/target}/scripts/common.sh"
+source "${TRIM_APPDEST:-/var/apps/asia.xiaoxaio.mysql9/target}/scripts/common.sh"
 
 root_password="${wizard_root_password:-}"
 db_name="${wizard_db_name:-appdb}"
@@ -16,9 +16,10 @@ remote_scope="${wizard_remote_scope:-localhost}"
 root_scope="${wizard_root_scope:-localhost}"
 create_db="$(normalize_bool "${wizard_create_db:-true}")"
 
-# 文件已落盘，先确认二进制存在，避免后续报出难以理解的错误
+# 文件已落盘：先解压随包的 MySQL 归档，再确认二进制存在，避免后续报出难以理解的错误
+ensure_mysql_tree
 if [[ ! -x "$MYSQLD" ]]; then
-    fail "应用包内缺少可执行的 mysqld：${MYSQLD}。请确认打包时已包含 MySQL 二进制"
+    fail "应用包内缺少可执行的 mysqld：${MYSQLD}。请确认 mysql.tar.xz 内容完整"
 fi
 
 # 检查 mysqld 的动态库依赖，缺失时给出可执行的修复提示

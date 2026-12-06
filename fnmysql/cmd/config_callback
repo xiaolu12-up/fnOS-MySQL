@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # shellcheck source=/dev/null
-source "${TRIM_APPDEST:-/var/apps/asia.xiaoluy.mysql/target}/scripts/common.sh"
+source "${TRIM_APPDEST:-/var/apps/asia.xiaoxaio.mysql9/target}/scripts/common.sh"
 
 was_running="false"
 if is_running; then
@@ -14,6 +14,7 @@ if is_running; then
 fi
 
 ensure_dirs
+ensure_mysql_tree
 
 # 账号同步要独占数据目录，因此先停服务，改完配置再统一启动
 if is_running; then
