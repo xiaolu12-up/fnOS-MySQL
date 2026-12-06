@@ -2,7 +2,7 @@
 # fnmysql：MySQL 客户端入口（安装后通过 usr-local-linker 链接到 /usr/local/bin/fnmysql）
 # 已预置应用生成的 my.cnf，因此无需手工指定 -S / --defaults-file。
 
-APP_BASE="/var/apps/asia.xiaoluy.mysql"
+APP_BASE="/var/apps/asia.xiaoxaio.mysql8"
 CNF="${APP_BASE}/etc/my.cnf"
 MYSQL="${APP_BASE}/target/mysql/bin/mysql"
 

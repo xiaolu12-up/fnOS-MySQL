@@ -11,7 +11,7 @@
 
 set -euo pipefail
 
-APP_NAME="${TRIM_APPNAME:-asia.xiaoluy.mysql}"
+APP_NAME="${TRIM_APPNAME:-asia.xiaoxaio.mysql8}"
 APP_BASE="/var/apps/${APP_NAME}"
 
 APPDEST="${TRIM_APPDEST:-${APP_BASE}/target}"
@@ -24,6 +24,8 @@ MYSQLD="${MYSQL_HOME}/bin/mysqld"
 MYSQL_BIN="${MYSQL_HOME}/bin/mysql"
 MYSQLADMIN_BIN="${MYSQL_HOME}/bin/mysqladmin"
 MYSQLDUMP_BIN="${MYSQL_HOME}/bin/mysqldump"
+# MySQL 官方 tar.xz 随包分发，安装/升级后解压到 ${MYSQL_HOME}
+MYSQL_ARCHIVE="${APPDEST}/mysql.tar.xz"
 
 CNF="${PKGETC}/my.cnf"
 DATA_DIR="${PKGVAR}/data"
@@ -85,6 +87,38 @@ fail() {
 # 是否为非负整数
 is_uint() {
     [[ "${1:-}" =~ ^[0-9]+$ ]]
+}
+
+# 应用包内的 MySQL 二进制以官方 mysql.tar.xz 形式随包分发。
+# 首次安装、升级后（传入 force）或 target 下二进制缺失时，解压到 ${MYSQL_HOME}。
+ensure_mysql_tree() {
+    local force="${1:-}"
+    if [[ "$force" != "force" ]] && [[ -x "$MYSQLD" ]]; then
+        return 0
+    fi
+    [[ -f "$MYSQL_ARCHIVE" ]] || fail "应用包内缺少 MySQL 归档：${MYSQL_ARCHIVE}"
+    command -v xz >/dev/null 2>&1 || fail "系统缺少 xz 解压工具（xz-utils），无法释放 MySQL 二进制"
+
+    local tmp="${APPDEST}/.mysql.extract.$$"
+    rm -rf "$tmp"
+    mkdir -p "${tmp}/mysql" || fail "无法创建临时目录 ${tmp}"
+    log_msg "解压 MySQL 归档 ${MYSQL_ARCHIVE}（约 400 MB，可能需要数十秒）"
+    if ! tar -xJf "$MYSQL_ARCHIVE" -C "${tmp}/mysql" --strip-components=1; then
+        rm -rf "$tmp"
+        fail "解压 MySQL 归档失败：${MYSQL_ARCHIVE}"
+    fi
+    if [[ ! -f "${tmp}/mysql/bin/mysqld" ]]; then
+        rm -rf "$tmp"
+        fail "MySQL 归档内容不完整：缺少 mysql/bin/mysqld"
+    fi
+    rm -rf "$MYSQL_HOME"
+    if ! mv "${tmp}/mysql" "$MYSQL_HOME"; then
+        rm -rf "$tmp"
+        fail "无法安装 MySQL 二进制到 ${MYSQL_HOME}"
+    fi
+    rm -rf "$tmp"
+    chmod +x "${MYSQL_HOME}"/bin/* 2>/dev/null || true
+    log_msg "MySQL 二进制已解压到 ${MYSQL_HOME}"
 }
 
 # 规范化向导布尔值（不同控件可能给出 true/false、1/0、on/off）

@@ -1,7 +1,7 @@
-appname=asia.xiaoluy.mysql
-version=26.10.0-1
-display_name=MySQL
-desc=在飞牛 fnOS 上原生运行 MySQL 26.10 数据库服务。安装时自动初始化数据目录，可通过应用设置调整端口、监听范围与内存参数。
+appname=asia.xiaoxaio.mysql8
+version=8.4.13-1
+display_name=MySQL 8 LTS
+desc=基于 MySQL 8 LTS 社区版封装，完整保留官方组件，后续将持续跟随 LTS 版本更新。安装时自动解压并初始化数据目录，可通过应用设置调整端口、监听范围与内存参数。
 source=thirdparty
 platform=x86
 
@@ -20,4 +20,4 @@ service_port=${wizard_port}
 
 disable_authorization_path=true
 
-changelog=26.10.0-1：首个版本，内置 MySQL 26.10.0.1；安装向导收集端口与 root 密码，数据保存在应用数据卷。
+changelog=8.4.13-1：基于 MySQL 8.4.13 LTS 社区版官方 minimal 包，完整保留官方组件，安装时自动解压并初始化；安装向导收集端口与 root 密码，数据保存在应用数据卷。

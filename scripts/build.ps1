@@ -6,6 +6,8 @@
     在 Windows 上编辑时，cmd/ 下的 bash 脚本很容易带上 CRLF 行尾，装到 fnOS 上会报
     "bad interpreter" 或莫名其妙的语法错误。本脚本在打包前统一转成 LF 并去掉 UTF-8 BOM。
 
+    MySQL 二进制以官方 mysql.tar.xz 形式随包分发，安装时由 cmd/install_callback 解压。
+
     默认生成不签名包（--nosign），仅用于本地调试。正式上架前需按文档
     https://developer.fnnas.com/docs/quick-started/app-signing 申请证书，并改用 -Signed。
 
@@ -53,7 +55,7 @@ Assert-Exists (Join-Path $packDir "ICON_256.PNG") "（可执行 scripts/make-ico
 foreach ($dir in @("app", "cmd", "wizard")) {
     Assert-Exists (Join-Path $packDir $dir) ""
 }
-Assert-Exists (Join-Path $packDir "app\mysql\bin\mysqld") "（请先执行 scripts/fetch-mysql.ps1）"
+Assert-Exists (Join-Path $packDir "app\mysql.tar.xz") "（请先执行 scripts/fetch-mysql.ps1）"
 
 # ---- 2. 行尾与 BOM 规范化 ----
 $textFiles = @()

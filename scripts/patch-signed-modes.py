@@ -16,7 +16,7 @@
     改动它会改变 app.tgz 的内容哈希。这些文件由 install_callback 在安装时 chmod。
 
 用法：
-    python -I scripts/patch-signed-modes.py fnmysql/asia.xiaoluy.mysql.fpk
+    python -I scripts/patch-signed-modes.py fnmysql/asia.xiaoxaio.mysql8.fpk
 """
 
 import gzip

@@ -9,12 +9,13 @@
 set -euo pipefail
 
 # shellcheck source=/dev/null
-source "${TRIM_APPDEST:-/var/apps/asia.xiaoluy.mysql/target}/scripts/common.sh"
+source "${TRIM_APPDEST:-/var/apps/asia.xiaoxaio.mysql8/target}/scripts/common.sh"
 
 start_app() {
     local pid
 
     ensure_dirs
+    ensure_mysql_tree
 
     if is_running; then
         log_msg "MySQL 已在运行 (pid $(mysql_pid))"
